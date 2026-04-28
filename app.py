@@ -9,6 +9,8 @@ import cv2
 import numpy as np
 import base64
 import os
+from io import BytesIO
+from fastapi.responses import StreamingResponse
 from apscheduler.schedulers.background import BackgroundScheduler
 import openpyxl
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
@@ -27,7 +29,7 @@ import atexit
 
 warnings.filterwarnings("ignore")
 
-app = FastAPI(title="Hemm Smart Attendance")
+app = FastAPI(title="Hem Associate Attendance")
 
 FACE_DATA_DIR = "face_data"
 EXPORT_DIR = "exports"
@@ -46,9 +48,9 @@ EMAIL_CONFIG = {
 
 OFFICE = {
     "name": "Hemm Associate Office",
-    "lat": 28.6139,
-    "lon": 77.2090,
-    "radius_m": 500,
+    "lat": 20.002854950757197,
+    "lon": 73.7772884786439,
+    "radius_m": 300,
 }
 
 conn = sqlite3.connect("attendance.db", check_same_thread=False)
@@ -679,7 +681,7 @@ HTML = """
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Hemm Smart Attendance</title>
+    <title>Hem Associate Attendance</title>
     <style>
         :root{
             --ink:#172033;--muted:#65738a;--line:#d9e2ee;--panel:#ffffff;
@@ -727,14 +729,14 @@ async function api(url,data){let opts={method:'POST'};if(data){opts.body=new For
 async function get(url){let r=await fetch(url);return await r.json();}
 function layout(content,active='dashboard'){
  let admin=user&&user.role==='admin';
- app().innerHTML='<div class="shell"><aside class="sidebar"><div class="brand"><div class="mark">H</div><div><h1>Hemm Attendance</h1><p>Smart workforce console</p></div></div><div class="nav">'+
+ app().innerHTML='<div class="shell"><aside class="sidebar"><div class="brand"><div class="mark">H</div><div><h1>Hem Associate Attendance</h1><p>Workforce Management System</p></div></div><div class="nav">'+
  '<button class="'+(active==='dashboard'?'active':'')+'" onclick="showDashboard()">Dashboard</button>'+
  (admin?'<button class="'+(active==='admin'?'active':'')+'" onclick="showAdmin()">Admin panel</button><button class="'+(active==='rewards'?'active':'')+'" onclick="showRewards()">Rewards</button><button class="'+(active==='holidays'?'active':'')+'" onclick="showHolidayCalendar()">Holidays</button><button class="'+(active==='audit'?'active':'')+'" onclick="showAuditLogs()">Audit logs</button><button class="'+(active==='reports'?'active':'')+'" onclick="showReports()">Reports</button><button class="'+(active==='settings'?'active':'')+'" onclick="showSettings()">Office setup</button>':
  '<button class="'+(active==='attendance'?'active':'')+'" onclick="showAttendance()">Check in/out</button><button class="'+(active==='face'?'active':'')+'" onclick="showFaceRegistration()">Face registration</button><button class="'+(active==='leave'?'active':'')+'" onclick="showLeave()">Leave</button>')+
  '<button class="'+(active==='alerts'?'active':'')+'" onclick="showAlerts()">Alerts and badges</button><button class="ghost" onclick="logout()">Logout '+user.name+'</button></div></aside><main>'+content+'</main></div>';
 }
-function pageHead(title,sub){return '<div class="topbar"><div><div class="kicker">Hemm Smart Attendance</div><h2 class="title">'+title+'</h2><p class="sub">'+sub+'</p></div><div class="btnrow"><button class="secondary" onclick="showDashboard()">Refresh</button></div></div>'}
-function showLogin(){stopCamera();app().innerHTML='<div class="loginwrap"><div class="login"><section class="hero"><div><div class="pill">Face verification</div><div class="pill">Geo-fence</div><div class="pill">Smart reports</div><h1>Attendance that feels fast, secure, and boardroom-ready.</h1><p>A modern dashboard for check-ins, leave, alerts, badges, reports, and office controls.</p></div><p>Demo: admin@hemm.com / admin123<br>Employee: john@hemm.com / emp123</p></section><section class="card"><h2>Sign in</h2><form onsubmit="login(event)"><label>Email</label><input id="email" type="email" required value="admin@hemm.com"><label>Password</label><input id="password" type="password" required value="admin123"><button type="submit">Login</button><button type="button" class="secondary" onclick="showRegister()">Register employee</button></form></section></div></div>'}
+function pageHead(title,sub){return '<div class="topbar"><div><div class="kicker">Hem Associate Attendance</div><h2 class="title">'+title+'</h2><p class="sub">'+sub+'</p></div><div class="btnrow"><button class="secondary" onclick="showDashboard()">Refresh</button></div></div>'}
+function showLogin(){stopCamera();app().innerHTML='<div class="loginwrap"><div class="login"><section class="hero"><div><div class="pill">Face verification</div><div class="pill">Geo-fence</div><div class="pill">Smart reports</div><h1>Attendance that feels fast, secure, and boardroom-ready.</h1><p>A modern dashboard for check-ins, leave, alerts, badges, reports, and office controls.</p></div><p>Please login with your credentials</p></section><section class="card"><h2>Sign in</h2><form onsubmit="login(event)"><label>Email</label><input id="email" type="email" name="new-email" autocomplete="off" required placeholder="Enter your email"><label>Password</label><input id="password" type="password" name="new-password" autocomplete="new-password" required placeholder="Enter your password"><button type="submit">Login</button><button type="button" class="secondary" onclick="showRegister()">Register employee</button></form></section></div></div>'}
 async function login(e){e.preventDefault();let r=await api('/login',{email:document.getElementById('email').value,password:document.getElementById('password').value});if(r.success){user=r.user;showDashboard()}else alert('Login failed')}
 function showRegister(){app().innerHTML='<div class="loginwrap"><section class="card" style="max-width:560px;width:100%"><h2>Employee registration</h2><form onsubmit="register(event)"><label>Name</label><input id="name" required><label>Email</label><input id="regemail" type="email" required><label>Department</label><input id="dept" required><label>Phone</label><input id="phone"><label>Password</label><input id="regpass" type="password" required><div class="btnrow"><button>Register</button><button type="button" class="secondary" onclick="showLogin()">Back</button></div></form></section></div>'}
 async function register(e){e.preventDefault();let r=await api('/register',{name:document.getElementById('name').value,email:document.getElementById('regemail').value,dept:document.getElementById('dept').value,phone:document.getElementById('phone').value,password:document.getElementById('regpass').value});alert(r.message);if(r.success)showLogin()}
@@ -1356,12 +1358,99 @@ async def daily_report():
 async def monthly_report(year: int, month: int):
     if month < 1 or month > 12:
         raise HTTPException(status_code=400, detail="Month must be between 1 and 12")
-    filename = f"monthly_summary_{year}_{month:02d}.xlsx"
-    filepath = os.path.join(EXPORT_DIR, filename)
-    export_comprehensive_report(filepath, year, month)
-    return FileResponse(filepath, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", filename=filename)
 
+    try:
+        output = BytesIO()
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = f"{year}-{month:02d}"
 
+        # ✅ HEADERS UPDATED
+        ws.append([
+            "Employee Name", "Department", "Date",
+            "Check In", "Check Out",
+            "Work Hours", "Overtime",
+            "Face Verified", "Location Valid", "Method",
+            "Present Days", "Absent Days"
+        ])
+
+        # ✅ TOTAL WORKING DAYS
+        total_working_days = working_days_in_month(year, month)
+
+        # ✅ GET ALL EMPLOYEES
+        c.execute("SELECT id, name, dept FROM users WHERE role='employee'")
+        employees = c.fetchall()
+
+        for emp_id, name, dept in employees:
+
+            # ✅ GET ATTENDANCE RECORDS
+            c.execute(
+                """
+                SELECT date, check_in, check_out,
+                       work_hours, overtime_hours,
+                       face_verified, location_valid, method
+                FROM attendance
+                WHERE user_id=? AND strftime('%m', date)=? AND strftime('%Y', date)=?
+                ORDER BY date
+                """,
+                (emp_id, f"{month:02d}", str(year)),
+            )
+
+            records = c.fetchall()
+
+            present_days = len(records)
+            absent_days = max(0, total_working_days - present_days)
+
+            # ✅ IF NO RECORDS → still show employee
+            if not records:
+                ws.append([
+                    name, dept, "-",
+                    "-", "-", 0, 0,
+                    "No", "No", "-",
+                    present_days, absent_days
+                ])
+                continue
+
+            # ✅ ADD ROWS
+            for r in records:
+                ws.append([
+                    name,
+                    dept,
+                    r[0],  # date
+                    r[1],  # check in
+                    r[2] or "-",
+                    r[3] or calculate_work_hours(r[1], r[2]),
+                    r[4] or 0,
+                    "Yes" if r[5] else "No",
+                    "Yes" if r[6] else "No",
+                    r[7] or "face",
+                    present_days,
+                    absent_days
+                ])
+
+        # ✅ STYLE HEADER
+        for cell in ws[1]:
+            cell.font = Font(bold=True, color="FFFFFF")
+            cell.fill = PatternFill("solid", fgColor="2563EB")
+
+        # AUTO WIDTH
+        for col in ws.columns:
+            ws.column_dimensions[col[0].column_letter].width = 20
+
+        wb.save(output)
+        output.seek(0)
+
+        return StreamingResponse(
+            output,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={
+                "Content-Disposition": f"attachment; filename=monthly_detailed_{year}_{month}.xlsx"
+            }
+        )
+
+    except Exception as e:
+        print("Monthly Report Error:", e)
+        return {"success": False, "error": str(e)}
 def seed_data():
     c.execute("SELECT id FROM users WHERE email='admin@hemm.com'")
     if not c.fetchone():
@@ -1416,14 +1505,7 @@ atexit.register(lambda: scheduler.shutdown(wait=False))
 
 
 if __name__ == "__main__":
-    print("\n" + "=" * 70)
-    print("HEMM SMART ATTENDANCE IS READY")
-    print("=" * 70)
-    print("Install packages:")
-    print("pip install fastapi uvicorn python-multipart opencv-python numpy openpyxl apscheduler pandas scikit-learn")
+    print("Hem Associate Attendance is running...")
     print("\nOpen: http://127.0.0.1:8000")
-    print("Admin: admin@hemm.com / admin123")
-    print("Employee: john@hemm.com / emp123")
-    print("=" * 70 + "\n")
     uvicorn.run(app, host="127.0.0.1", port=8000)
 
